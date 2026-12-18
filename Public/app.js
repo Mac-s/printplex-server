@@ -2753,15 +2753,30 @@ function estimateUnavailableRowHtml(file) {
     </div>`;
 }
 
-// Once actually printed, real values (from the slicer or a scale at the
-// printer) are more accurate than the geometry-based estimate — they take
-// priority for display when present. Costs are rescaled from the estimate's
-// own €/g and €/s rates rather than needing printer/material passed in here.
-function effectiveEstimate(file, est) {
+// Slicer prediction stored in the 3MF itself (slice_info.config), for the
+// given plate — null when the file wasn't saved sliced.
+function slicedPlate(file, plateIndex) {
+  return (file.slicedStats || []).find((p) => p.plateIndex === (plateIndex ?? 0)) || null;
+}
+
+function slicedTooltip(sliced) {
+  const parts = ["Valeur du slicer, enregistrée dans le fichier"];
+  if (sliced.printerModelId) parts.push(`imprimante ${sliced.printerModelId}`);
+  if (sliced.nozzleDiameterMM) parts.push(`buse ${sliced.nozzleDiameterMM} mm`);
+  if (sliced.slicerVersion) parts.push(`v${sliced.slicerVersion}`);
+  return parts.join(" · ");
+}
+
+// Priority for display: measured print (✅) > slicer prediction stored in
+// the file (🔪) > geometry-based estimate. Costs are rescaled from the
+// estimate's own €/g and €/s rates rather than needing printer/material here.
+function effectiveEstimate(file, est, plateIndex) {
   const actualTimeSec = file.printParams?.actualPrintTimeSec;
   const actualWeightG = file.printParams?.actualFilamentGrams;
-  const weightG = actualWeightG ?? est.filamentWeightG;
-  const printTimeSeconds = actualTimeSec ?? est.printTimeSeconds;
+  const sliced = slicedPlate(file, plateIndex);
+  const weightG = actualWeightG ?? sliced?.filamentGrams ?? est.filamentWeightG;
+  const printTimeSeconds = actualTimeSec ?? sliced?.printTimeSec ?? est.printTimeSeconds;
+  const lengthM = actualWeightG == null && sliced?.filamentMeters != null ? sliced.filamentMeters : est.filamentLengthM;
   const filamentRate = est.filamentWeightG > 0 ? est.filamentCostEur / est.filamentWeightG : 0;
   const timeRate = est.printTimeSeconds > 0 ? est.timeCostEur / est.printTimeSeconds : 0;
   const filamentCostEur = weightG * filamentRate;
@@ -2769,7 +2784,11 @@ function effectiveEstimate(file, est) {
   return {
     weightG, printTimeSeconds, filamentCostEur, timeCostEur,
     totalCostEur: filamentCostEur + timeCostEur + est.manualCostEur,
+    lengthM,
     isActualWeight: actualWeightG != null, isActualTime: actualTimeSec != null,
+    isSlicedWeight: actualWeightG == null && sliced != null,
+    isSlicedTime: actualTimeSec == null && sliced != null,
+    sliced,
   };
 }
 
@@ -2797,7 +2816,8 @@ function actualPrintDataHtml(file, level) {
 
 function estimateCardHtml(file, est, stats) {
   const level = detailState.manualWorkPerFile[file.id] || "aucun";
-  const eff = effectiveEstimate(file, est);
+  const eff = effectiveEstimate(file, est, stats.plateIndex);
+  const slicedMark = eff.sliced ? ` <span title="${escapeHtml(slicedTooltip(eff.sliced))}">🔪</span>` : "";
   const hasMultiplePlates = file.plateStats && file.plateStats.length > 1;
   return `
     <div class="estimate-card">
@@ -2810,9 +2830,9 @@ function estimateCardHtml(file, est, stats) {
           </select>
         </div>` : ""}
       <div class="estimate-grid">
-        <span>⚖️ ${eff.weightG.toFixed(0)} g${eff.isActualWeight ? " ✅" : ""}</span>
-        <span>📏 ${est.filamentLengthM.toFixed(1)} m</span>
-        <span>⏱ ${formatDuration(eff.printTimeSeconds)}${eff.isActualTime ? " ✅" : ""}</span>
+        <span>⚖️ ${eff.weightG.toFixed(0)} g${eff.isActualWeight ? " ✅" : eff.isSlicedWeight ? slicedMark : ""}</span>
+        <span>📏 ${eff.lengthM.toFixed(1)} m</span>
+        <span>⏱ ${formatDuration(eff.printTimeSeconds)}${eff.isActualTime ? " ✅" : eff.isSlicedTime ? slicedMark : ""}</span>
         <span>📚 ${est.layerCount} couches</span>
       </div>
       <div class="estimate-fit ${est.fitsOnBed ? "ok" : "bad"}">${est.fitsOnBed ? `✅ Tient sur ${escapeHtml(est.printerName)}` : `❌ Ne tient pas sur ${escapeHtml(est.printerName)}`}</div>
@@ -2871,9 +2891,9 @@ function renderEstimateResults(project) {
   if (rows.length > 1) {
     // Effective (actual-prioritized) per-file values, so the total matches
     // what each card above actually shows rather than the raw geometry estimate.
-    const effectiveRows = rows.map(({ file, est }) => {
-      const eff = effectiveEstimate(file, est);
-      return { ...est, filamentWeightG: eff.weightG, printTimeSeconds: eff.printTimeSeconds,
+    const effectiveRows = rows.map(({ file, est, stats }) => {
+      const eff = effectiveEstimate(file, est, stats.plateIndex);
+      return { ...est, filamentWeightG: eff.weightG, filamentLengthM: eff.lengthM, printTimeSeconds: eff.printTimeSeconds,
                filamentCostEur: eff.filamentCostEur, timeCostEur: eff.timeCostEur };
     });
     html += totalEstimateCardHtml(totalEstimate(effectiveRows));

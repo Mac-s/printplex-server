@@ -43,6 +43,7 @@ func configure(_ app: Application) async throws {
     app.migrations.add(AddAuthToSettings())
     app.migrations.add(AddCharactersToProjects())
     app.migrations.add(SessionRecord.migration)
+    app.migrations.add(AddSlicedStatsToFiles())
     try await app.autoMigrate()
     app.lifecycle.use(ScanShutdownHandler())
 

@@ -98,6 +98,43 @@ public struct PrintParamsDTO: Codable, Sendable, Equatable {
     }
 }
 
+/// What a slicer predicted for one print plate: read from a sliced 3MF's
+/// `Metadata/slice_info.config` (Bambu Studio, OrcaSlicer, Snapmaker Orca all
+/// write it). More reliable than the geometry-based estimate, less than a
+/// measured print (`PrintParamsDTO.actual*`) — and it reflects the printer,
+/// process and filament the file was sliced with, not the ones picked in the UI.
+public struct SlicedPlateDTO: Codable, Sendable, Equatable {
+    /// 0-based, same convention as `MeshStatsDTO.plateIndex`.
+    public var plateIndex: Int
+    public var printTimeSec: Int
+    public var filamentGrams: Double
+    public var filamentMeters: Double?
+    /// Slicer's printer model id (e.g. "C12" for a P1S), when present.
+    public var printerModelId: String?
+    public var nozzleDiameterMM: Double?
+    /// Slicer version that wrote the file (e.g. "02.00.00.95"), when present.
+    public var slicerVersion: String?
+    /// "embedded": already in the file as downloaded/saved.
+    /// "slicer": computed by PrintPlex's background slicing (to come).
+    public var source: String
+    public var slicedAt: Date?
+
+    public init(plateIndex: Int, printTimeSec: Int, filamentGrams: Double,
+                filamentMeters: Double? = nil, printerModelId: String? = nil,
+                nozzleDiameterMM: Double? = nil, slicerVersion: String? = nil,
+                source: String = "embedded", slicedAt: Date? = nil) {
+        self.plateIndex = plateIndex
+        self.printTimeSec = printTimeSec
+        self.filamentGrams = filamentGrams
+        self.filamentMeters = filamentMeters
+        self.printerModelId = printerModelId
+        self.nozzleDiameterMM = nozzleDiameterMM
+        self.slicerVersion = slicerVersion
+        self.source = source
+        self.slicedAt = slicedAt
+    }
+}
+
 public struct FileDTO: Codable, Sendable, Identifiable {
     public var id: UUID
     public var path: String
@@ -119,13 +156,15 @@ public struct FileDTO: Codable, Sendable, Identifiable {
     /// that only look at a single result.
     public var plateStats: [MeshStatsDTO]?
     public var printParams: PrintParamsDTO?
+    /// Slicer predictions, one per sliced plate — nil when the file carries none.
+    public var slicedStats: [SlicedPlateDTO]?
 
     public init(id: UUID = UUID(), path: String, fileName: String, fileExtension: String,
                 fileSize: Int64, createdAt: Date, modifiedAt: Date, contentHash: String? = nil,
                 kind: FileKind, fileRole: FileRole = .other, tags: [String] = [],
                 cloudStatus: CloudStatus = .local, sourceApp: String? = nil,
                 meshStats: MeshStatsDTO? = nil, plateStats: [MeshStatsDTO]? = nil,
-                printParams: PrintParamsDTO? = nil) {
+                printParams: PrintParamsDTO? = nil, slicedStats: [SlicedPlateDTO]? = nil) {
         self.id = id
         self.path = path
         self.fileName = fileName
@@ -142,6 +181,7 @@ public struct FileDTO: Codable, Sendable, Identifiable {
         self.meshStats = meshStats
         self.plateStats = plateStats
         self.printParams = printParams
+        self.slicedStats = slicedStats
     }
 }
 

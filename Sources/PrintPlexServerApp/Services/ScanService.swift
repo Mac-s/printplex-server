@@ -330,16 +330,40 @@ actor ScanService {
             let path = file.path
             // Lowest priority: mesh parsing is CPU-bound bulk work that should
             // never compete with request handling for cooperative-pool threads.
-            let plates = try? await Task.detached(priority: .background) {
-                try ThreeMFParser.parseAllPlates(URL(fileURLWithPath: path))
+            // One read for both the geometry and the slicer's own
+            // predictions, if the file was saved sliced.
+            let parsed = try? await Task.detached(priority: .background) {
+                () throws -> ([ThreeMFParser.Result], [SlicedPlateDTO]) in
+                let data = try Data(contentsOf: URL(fileURLWithPath: path))
+                return (try ThreeMFParser.parseAllPlates(data: data),
+                        ThreeMFParser.parseSliceInfo(data: data, slicedAt: Date()))
             }.value
-            guard let plates, !plates.isEmpty else { continue }
+            guard let parsed, !parsed.0.isEmpty else { continue }
+            let (plates, sliced) = parsed
             let now = Date()
             let stats = plates.map { MeshStatsDTO(from: $0, parsedAt: now) }
             file.meshStats = stats.first { $0.plateIndex == 0 } ?? stats[0]
             file.plateStats = stats.count > 1 ? stats : nil
+            file.slicedStats = sliced
             try await file.save(on: db)
             broadcast(ScanProgressEvent(type: "meshParsed", path: path))
+        }
+
+        // Backfill pass: 3MF files parsed before slice_info reading existed.
+        // Memory-mapped, so only the ZIP directory + slice_info are read.
+        let parsedPaths = Set(toParse.map(\.path))
+        let toCheckSliced = filesByPath.values.filter { file in
+            file.fileExtension == "3mf" && file.slicedStats == nil && !parsedPaths.contains(file.path)
+        }
+        for file in toCheckSliced {
+            let path = file.path
+            let sliced = try? await Task.detached(priority: .background) {
+                try ThreeMFParser.parseSliceInfo(URL(fileURLWithPath: path))
+            }.value
+            guard let sliced else { continue }  // unreadable now: retried next scan
+            let now = Date()
+            file.slicedStats = sliced.map { var s = $0; s.slicedAt = now; return s }
+            try await file.save(on: db)
         }
 
         lastScanDate = Date()

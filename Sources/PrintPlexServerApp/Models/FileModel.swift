@@ -25,6 +25,9 @@ final class FileModel: Model, @unchecked Sendable {
     /// `FileDTO.plateStats`.
     @OptionalField(key: "plate_stats") var plateStats: [MeshStatsDTO]?
     @OptionalField(key: "print_params") var printParams: PrintParamsDTO?
+    /// Slicer predictions read from the file — nil = not checked yet,
+    /// empty = checked, the file isn't sliced. See `FileDTO.slicedStats`.
+    @OptionalField(key: "sliced_stats") var slicedStats: [SlicedPlateDTO]?
 
     init() {}
 
@@ -63,7 +66,8 @@ final class FileModel: Model, @unchecked Sendable {
             sourceApp: sourceApp,
             meshStats: meshStats,
             plateStats: plateStats,
-            printParams: printParams
+            printParams: printParams,
+            slicedStats: (slicedStats?.isEmpty ?? true) ? nil : slicedStats
         )
     }
 }

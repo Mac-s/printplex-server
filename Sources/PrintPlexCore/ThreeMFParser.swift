@@ -232,6 +232,52 @@ private final class PlateConfigDelegate: NSObject, XMLParserDelegate {
     }
 }
 
+// MARK: - Slice info delegate
+// Parses Metadata/slice_info.config, written by Bambu Studio / OrcaSlicer /
+// Snapmaker Orca when a project has been sliced:
+//   <header><header_item key="X-BBL-Client-Version" value="…"/></header>
+//   <plate>
+//     <metadata key="index" value="1"/>          (1-based)
+//     <metadata key="prediction" value="2763"/>  (seconds)
+//     <metadata key="weight" value="17.89"/>     (grams)
+//     <filament … used_m="5.97" used_g="17.89"/>
+//   </plate>
+
+private final class SliceInfoDelegate: NSObject, XMLParserDelegate {
+    struct Plate {
+        var meta: [String: String] = [:]
+        var usedM: Double = 0
+        var usedG: Double = 0
+    }
+    var header: [String: String] = [:]
+    var plates: [Plate] = []
+    private var current: Plate? = nil
+
+    func parser(_ parser: XMLParser, didStartElement el: String,
+                namespaceURI: String?, qualifiedName: String?,
+                attributes a: [String: String]) {
+        switch el {
+        case "header_item":
+            if let k = a["key"], let v = a["value"] { header[k] = v }
+        case "plate":
+            current = Plate()
+        case "metadata":
+            if current != nil, let k = a["key"], let v = a["value"] { current?.meta[k] = v }
+        case "filament":
+            if current != nil {
+                current?.usedM += Double(a["used_m"] ?? "") ?? 0
+                current?.usedG += Double(a["used_g"] ?? "") ?? 0
+            }
+        default: break
+        }
+    }
+
+    func parser(_ parser: XMLParser, didEndElement el: String,
+                namespaceURI: String?, qualifiedName: String?) {
+        if el == "plate", let p = current { plates.append(p); current = nil }
+    }
+}
+
 // MARK: - Scene structure delegate
 // Parses 3D/3dmodel.model to extract scene object ID → component file path mappings
 // (production extension: each scene object references a geometry file via <component p:path="…">).
@@ -436,6 +482,63 @@ public enum ThreeMFParser {
 
         guard totalTri > 0 else { return nil }
         return (totalVol, totalSurf, max(0, gMaxX - gMinX), max(0, gMaxY - gMinY), max(0, gMaxZ - gMinZ), totalTri, totalVerts)
+    }
+
+    // MARK: - Embedded slicer results
+
+    /// Reads the slicer's own time/filament predictions from a sliced 3MF, one per
+    /// plate. Memory-maps the file so only the ZIP directory and the small
+    /// slice_info entry are actually read — cheap even for 100+ MB files.
+    /// Throws only when the file can't be read; "nothing sliced" is an empty array.
+    public static func parseSliceInfo(_ url: URL) throws -> [SlicedPlateDTO] {
+        let data = try Data(contentsOf: url, options: .alwaysMapped)
+        return parseSliceInfo(data: data)
+    }
+
+    /// Same as `parseSliceInfo(_:)` from in-memory data. Never throws: a missing,
+    /// unsliced or malformed slice_info yields an empty array.
+    public static func parseSliceInfo(data zipData: Data, slicedAt: Date? = nil) -> [SlicedPlateDTO] {
+        let zip = ZipReader(data: zipData)
+        guard let eocd = zip.findEOCD() else { return [] }
+        var entry: ZipReader.CDEntry? = nil
+        var off = eocd.cdOffset
+        for _ in 0..<eocd.entries {
+            guard let e = zip.cdEntry(at: off) else { break }
+            if norm(e.filename) == "metadata/slice_info.config" { entry = e; break }
+            off += e.totalSize
+        }
+        guard let entry, let xml = try? zip.extract(entry) else { return [] }
+
+        let d = SliceInfoDelegate()
+        let p = XMLParser(data: xml); p.delegate = d; _ = p.parse()
+
+        let slicerVersion = d.header["X-BBL-Client-Version"].flatMap { $0.isEmpty ? nil : $0 }
+
+        var byPlate: [Int: SlicedPlateDTO] = [:]
+        for (i, plate) in d.plates.enumerated() {
+            // prediction is usually an integer, sometimes written as a decimal
+            guard let time = plate.meta["prediction"].flatMap(Double.init), time > 0 else { continue }
+            let weight = plate.meta["weight"].flatMap(Double.init).flatMap { $0 > 0 ? $0 : nil }
+                ?? (plate.usedG > 0 ? plate.usedG : nil)
+            guard let grams = weight else { continue }
+            let oneBased = plate.meta["index"].flatMap { Int($0) } ?? (i + 1)
+            let idx = max(0, oneBased - 1)
+            let nozzle = plate.meta["nozzle_diameters"]
+                .flatMap { $0.split(separator: ",").first.map(String.init) }
+                .flatMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+            byPlate[idx] = SlicedPlateDTO(
+                plateIndex: idx,
+                printTimeSec: Int(time.rounded()),
+                filamentGrams: grams,
+                filamentMeters: plate.usedM > 0 ? plate.usedM : nil,
+                printerModelId: plate.meta["printer_model_id"].flatMap { $0.isEmpty ? nil : $0 },
+                nozzleDiameterMM: nozzle,
+                slicerVersion: slicerVersion,
+                source: "embedded",
+                slicedAt: slicedAt
+            )
+        }
+        return byPlate.values.sorted { $0.plateIndex < $1.plateIndex }
     }
 
     // MARK: - Embedded thumbnail extraction

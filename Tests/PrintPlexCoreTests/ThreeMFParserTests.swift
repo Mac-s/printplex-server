@@ -340,3 +340,77 @@ final class ThreeMFParserTests: XCTestCase {
         }
     }
 }
+
+// MARK: - Slicer results embedded in the 3MF (Metadata/slice_info.config)
+
+extension ThreeMFParserTests {
+
+    private var twoPlateSliceInfoXML: String {
+        """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <config>
+          <header>
+            <header_item key="X-BBL-Client-Type" value="slicer"/>
+            <header_item key="X-BBL-Client-Version" value="02.00.00.95"/>
+          </header>
+          <plate>
+            <metadata key="index" value="1"/>
+            <metadata key="printer_model_id" value="C12"/>
+            <metadata key="nozzle_diameters" value="0.4"/>
+            <metadata key="prediction" value="2763"/>
+            <metadata key="weight" value="17.89"/>
+            <filament id="1" type="PLA" color="#FFFFFF" used_m="5.10" used_g="15.20"/>
+            <filament id="2" type="PLA" color="#000000" used_m="0.87" used_g="2.69"/>
+          </plate>
+          <plate>
+            <metadata key="index" value="2"/>
+            <metadata key="prediction" value="600.4"/>
+            <metadata key="weight" value="0"/>
+            <filament id="1" type="PLA" color="#FFFFFF" used_m="1.5" used_g="4.5"/>
+          </plate>
+          <plate>
+            <metadata key="index" value="3"/>
+            <metadata key="prediction" value="0"/>
+            <metadata key="weight" value="0"/>
+          </plate>
+        </config>
+        """
+    }
+
+    func testParsesEmbeddedSliceInfoPerPlate() {
+        let zip = makeStoredZip(entries: [
+            ("3D/3dmodel.model", Data(cubeModelXML.utf8)),
+            ("Metadata/slice_info.config", Data(twoPlateSliceInfoXML.utf8)),
+        ])
+
+        let plates = ThreeMFParser.parseSliceInfo(data: zip)
+
+        // Plate 3 was never sliced (prediction 0): skipped
+        XCTAssertEqual(plates.map(\.plateIndex), [0, 1])
+
+        let first = plates[0]
+        XCTAssertEqual(first.printTimeSec, 2763)
+        XCTAssertEqual(first.filamentGrams, 17.89, accuracy: 0.001)
+        XCTAssertEqual(first.filamentMeters ?? 0, 5.97, accuracy: 0.001)
+        XCTAssertEqual(first.printerModelId, "C12")
+        XCTAssertEqual(first.nozzleDiameterMM ?? 0, 0.4, accuracy: 0.001)
+        XCTAssertEqual(first.slicerVersion, "02.00.00.95")
+        XCTAssertEqual(first.source, "embedded")
+
+        // weight="0": falls back to the per-filament used_g sum; decimal prediction rounded
+        let second = plates[1]
+        XCTAssertEqual(second.printTimeSec, 600)
+        XCTAssertEqual(second.filamentGrams, 4.5, accuracy: 0.001)
+    }
+
+    func testSliceInfoAbsentOrUnslicedYieldsEmpty() throws {
+        let unsliced = makeStoredZip(entries: [("3D/3dmodel.model", Data(cubeModelXML.utf8))])
+        XCTAssertTrue(ThreeMFParser.parseSliceInfo(data: unsliced).isEmpty)
+        XCTAssertTrue(ThreeMFParser.parseSliceInfo(data: Data("garbage".utf8)).isEmpty)
+
+        // Also through the memory-mapped URL entry point
+        let url = try writeCube3MF()
+        defer { try? FileManager.default.removeItem(at: url) }
+        XCTAssertTrue(try ThreeMFParser.parseSliceInfo(url).isEmpty)
+    }
+}
