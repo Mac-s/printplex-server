@@ -173,10 +173,17 @@ public struct PrintEstimate: Codable, Sendable {
     public let filamentCostEur:  Double
     public let timeCostEur:      Double
     public let manualCostEur:    Double
+    /// Where the time / filament figures come from: "measured" (real print),
+    /// "slicer" (prediction stored in the sliced 3MF), "geometry" (this
+    /// estimator), or "mixed" for a project total combining several.
+    /// nil on estimates that haven't been through `applyingKnownValues`.
+    public let printTimeSource: String?
+    public let filamentSource:  String?
 
     public init(filamentLengthM: Double, filamentWeightG: Double, printTimeSeconds: Int,
                 layerCount: Int, fitsOnBed: Bool, printerName: String, materialName: String,
-                filamentCostEur: Double, timeCostEur: Double, manualCostEur: Double) {
+                filamentCostEur: Double, timeCostEur: Double, manualCostEur: Double,
+                printTimeSource: String? = nil, filamentSource: String? = nil) {
         self.filamentLengthM = filamentLengthM
         self.filamentWeightG = filamentWeightG
         self.printTimeSeconds = printTimeSeconds
@@ -187,6 +194,32 @@ public struct PrintEstimate: Codable, Sendable {
         self.filamentCostEur = filamentCostEur
         self.timeCostEur = timeCostEur
         self.manualCostEur = manualCostEur
+        self.printTimeSource = printTimeSource
+        self.filamentSource = filamentSource
+    }
+
+    /// Replaces the geometry-based time/filament with better-known values when
+    /// there are some — a measured print first, then the slicer's prediction —
+    /// and recomputes the costs from them. Same priority as the web UI.
+    public func applyingKnownValues(params: PrintParamsDTO?, sliced: SlicedPlateDTO?,
+                                    material: PrintMaterial) -> PrintEstimate {
+        let measuredTime = params?.actualPrintTimeSec
+        let measuredGrams = params?.actualFilamentGrams
+        let time = measuredTime ?? sliced?.printTimeSec ?? printTimeSeconds
+        let grams = measuredGrams ?? sliced?.filamentGrams ?? filamentWeightG
+        let length = measuredGrams == nil ? (sliced?.filamentMeters ?? filamentLengthM)
+                                          : filamentLengthM * (filamentWeightG > 0 ? grams / filamentWeightG : 1)
+        let costs = PrintEstimator.cost(filamentWeightG: grams, printTimeSeconds: time,
+                                        material: material, manualWork: .aucun)
+        return PrintEstimate(
+            filamentLengthM: length, filamentWeightG: grams, printTimeSeconds: time,
+            layerCount: layerCount, fitsOnBed: fitsOnBed,
+            printerName: printerName, materialName: materialName,
+            filamentCostEur: costs.filamentCostEur, timeCostEur: costs.timeCostEur,
+            manualCostEur: manualCostEur,
+            printTimeSource: measuredTime != nil ? "measured" : sliced != nil ? "slicer" : "geometry",
+            filamentSource: measuredGrams != nil ? "measured" : sliced != nil ? "slicer" : "geometry"
+        )
     }
 
     public var totalCostEur: Double { filamentCostEur + timeCostEur + manualCostEur }
@@ -298,7 +331,15 @@ public enum PrintEstimator {
             materialName:     material.name,
             filamentCostEur:  estimates.reduce(0) { $0 + $1.filamentCostEur },
             timeCostEur:      estimates.reduce(0) { $0 + $1.timeCostEur },
-            manualCostEur:    estimates.reduce(0) { $0 + $1.manualCostEur }
+            manualCostEur:    estimates.reduce(0) { $0 + $1.manualCostEur },
+            printTimeSource:  combinedSource(estimates.map(\.printTimeSource)),
+            filamentSource:   combinedSource(estimates.map(\.filamentSource))
         )
+    }
+
+    private static func combinedSource(_ sources: [String?]) -> String? {
+        let set = Set(sources.compactMap { $0 })
+        guard !set.isEmpty else { return nil }
+        return set.count == 1 ? set.first : "mixed"
     }
 }

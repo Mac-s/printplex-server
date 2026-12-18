@@ -67,6 +67,11 @@ enum EstimateSupport {
         )
     }
 
+    /// Slicer prediction stored in the file for the given plate (0 by default).
+    static func slicedPlate(for file: FileModel, plateIndex: Int?) -> SlicedPlateDTO? {
+        file.slicedStats?.first { $0.plateIndex == (plateIndex ?? 0) }
+    }
+
     /// Resolves which plate's mesh stats to use for a file's estimate: `meshStats`
     /// (plate 0) by default, or the requested plate from `plateStats` when the file
     /// has more than one and a specific one was asked for.

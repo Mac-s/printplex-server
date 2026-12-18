@@ -401,7 +401,9 @@ struct ProjectController: RouteCollection {
             return PrintEstimator.estimate(
                 parsed: EstimateSupport.parserResult(from: stats),
                 printer: printer, material: material, settings: settings
-            )
+            ).applyingKnownValues(params: file.printParams,
+                                  sliced: EstimateSupport.slicedPlate(for: file, plateIndex: 0),
+                                  material: material)
         }
         guard !estimates.isEmpty else {
             throw Abort(.conflict, reason: "Aucune pièce avec statistiques de maillage — lancez un scan d'abord")
@@ -420,7 +422,9 @@ struct ProjectController: RouteCollection {
             materialName: base.materialName,
             filamentCostEur: base.filamentCostEur,
             timeCostEur: base.timeCostEur,
-            manualCostEur: manual.cost
+            manualCostEur: manual.cost,
+            printTimeSource: base.printTimeSource,
+            filamentSource: base.filamentSource
         )
     }
 

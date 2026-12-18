@@ -16,7 +16,7 @@ enum FileMCPTools {
              description: "Comptage des fichiers par type (STL, 3MF, OBJ, STEP, autres, non triés).",
              inputSchema: objectSchema()),
         Tool(name: "get_file",
-             description: "Détail d'un fichier (métadonnées, statistiques de maillage, paramètres d'impression).",
+             description: "Détail d'un fichier (métadonnées, statistiques de maillage, paramètres d'impression, valeurs du slicer par plateau dans slicedStats).",
              inputSchema: objectSchema(
                 properties: ["fileId": stringProp("UUID du fichier")],
                 required: ["fileId"])),
@@ -30,8 +30,15 @@ enum FileMCPTools {
                     "actualFilamentGrams": numberProp("Poids de filament réel, en grammes"),
                 ],
                 required: ["fileId"])),
+        Tool(name: "get_slicing_status",
+             description: "État des valeurs de slicer (temps, grammes lus dans les 3MF tranchés) sur la bibliothèque : nombre de 3MF tranchés, non tranchés, pas encore vérifiés par le scan. Avec `list`, renvoie aussi les fichiers correspondants.",
+             inputSchema: objectSchema(
+                properties: [
+                    "list": stringProp("Fichiers à lister : sliced, notSliced ou unchecked (facultatif)"),
+                    "limit": intProp("Nombre maximum de fichiers listés (défaut : 100)"),
+                ])),
         Tool(name: "get_file_estimate",
-             description: "Estimation d'impression pour une seule pièce (temps, filament, coût), à partir de ses statistiques de maillage.",
+             description: "Estimation d'impression pour une seule pièce (temps, filament, coût). Priorité : impression mesurée > valeurs du slicer stockées dans le 3MF > estimation géométrique ; printTimeSource / filamentSource indiquent laquelle a servi.",
              inputSchema: objectSchema(
                 properties: [
                     "fileId": stringProp("UUID du fichier"),
@@ -63,6 +70,15 @@ enum FileMCPTools {
             let body = try decodeArguments(FileUpdateRequest.self, from: arguments)
             let file = try await FileController.find(id: id, on: app.db)
             return try await toolResult(FileController.applyUpdate(body, to: file, app: app))
+
+        case "get_slicing_status":
+            struct Args: Decodable { var list: String?; var limit: Int? }
+            let args = try decodeArguments(Args.self, from: arguments)
+            if let list = args.list, !["sliced", "notSliced", "unchecked"].contains(list) {
+                throw MCPToolError.invalidArguments("list doit valoir sliced, notSliced ou unchecked")
+            }
+            return try await toolResult(FileController.fetchSlicingStatus(
+                list: args.list, limit: args.limit ?? 100, on: app.db))
 
         case "get_file_estimate":
             let id = try fileID(from: arguments)

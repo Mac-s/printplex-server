@@ -132,6 +132,16 @@ final class MCPTests: XCTestCase {
         })
     }
 
+    func testSlicingStatusOnEmptyLibrary() async throws {
+        let res = try await callTool("get_slicing_status", arguments: ["list": "unchecked"])
+        XCTAssertEqual(res.status, .ok)
+        XCTAssertFalse(res.body.string.contains("\"isError\":true"))
+        XCTAssertTrue(res.body.string.contains("unchecked"))
+
+        let bad = try await callTool("get_slicing_status", arguments: ["list": "nope"])
+        XCTAssertTrue(bad.body.string.contains("\"isError\":true"))
+    }
+
     func testUnknownToolReturnsErrorResult() async throws {
         let res = try await callTool("nonexistent_tool")
         XCTAssertEqual(res.status, .ok)
@@ -292,7 +302,7 @@ final class MCPTests: XCTestCase {
             XCTAssertEqual(res.status, .ok)
             for name in ["list_projects", "list_files", "trigger_scan", "list_libraries",
                          "list_printers", "list_materials", "get_settings",
-                         "list_shopify_products", "get_forgecore_pending"] {
+                         "list_shopify_products", "get_forgecore_pending", "get_slicing_status"] {
                 XCTAssertTrue(res.body.string.contains("\"\(name)\""), "missing tool: \(name)")
             }
         })

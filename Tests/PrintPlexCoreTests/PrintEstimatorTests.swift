@@ -27,6 +27,40 @@ final class PrintEstimatorTests: XCTestCase {
         XCTAssertEqual(estimate.materialName, "PLA")
     }
 
+    func testKnownValuesTakePriorityOverGeometry() {
+        let printer = PrinterProfile.defaults[0]
+        let pla = PrintMaterial.defaults[0]   // 20 €/kg
+        let geo = PrintEstimator.estimate(parsed: cubeResult, printer: printer, material: pla)
+        let sliced = SlicedPlateDTO(plateIndex: 0, printTimeSec: 3600, filamentGrams: 100, filamentMeters: 33)
+
+        // Nothing known: unchanged figures, tagged geometry
+        let plain = geo.applyingKnownValues(params: nil, sliced: nil, material: pla)
+        XCTAssertEqual(plain.printTimeSeconds, geo.printTimeSeconds)
+        XCTAssertEqual(plain.printTimeSource, "geometry")
+
+        // Slicer values replace geometry, costs recomputed (100 g × 20 €/kg, 1 h × 2 €/h)
+        let fromSlicer = geo.applyingKnownValues(params: nil, sliced: sliced, material: pla)
+        XCTAssertEqual(fromSlicer.printTimeSeconds, 3600)
+        XCTAssertEqual(fromSlicer.filamentWeightG, 100, accuracy: 0.001)
+        XCTAssertEqual(fromSlicer.filamentLengthM, 33, accuracy: 0.001)
+        XCTAssertEqual(fromSlicer.filamentCostEur, 2, accuracy: 0.001)
+        XCTAssertEqual(fromSlicer.timeCostEur, 2, accuracy: 0.001)
+        XCTAssertEqual(fromSlicer.filamentSource, "slicer")
+
+        // A measured print beats the slicer, field by field
+        let measured = PrintParamsDTO(actualPrintTimeSec: 5400)
+        let mixed = geo.applyingKnownValues(params: measured, sliced: sliced, material: pla)
+        XCTAssertEqual(mixed.printTimeSeconds, 5400)
+        XCTAssertEqual(mixed.printTimeSource, "measured")
+        XCTAssertEqual(mixed.filamentWeightG, 100, accuracy: 0.001)
+        XCTAssertEqual(mixed.filamentSource, "slicer")
+
+        // Project total reports "mixed" when parts disagree
+        let total = PrintEstimator.total(estimates: [fromSlicer, plain], printer: printer, material: pla)
+        XCTAssertEqual(total.printTimeSource, "mixed")
+        XCTAssertEqual(total.printTimeSeconds, 3600 + geo.printTimeSeconds)
+    }
+
     func testOversizedModelDoesNotFit() {
         let big = ThreeMFParser.Result(
             volumeMM3: 1_000_000, surfaceAreaMM2: 60_000,

@@ -51,7 +51,7 @@ enum ProjectMCPTools {
         ),
         Tool(
             name: "get_project_estimate",
-            description: "Estimation d'impression (temps, filament, coût) sur l'ensemble des pièces d'un projet.",
+            description: "Estimation d'impression (temps, filament, coût) sur l'ensemble des pièces d'un projet (plateau 0 de chaque 3MF). Par pièce : impression mesurée > valeurs du slicer > estimation géométrique ; printTimeSource / filamentSource valent mixed quand les sources diffèrent.",
             inputSchema: objectSchema(
                 properties: [
                     "projectId": stringProp("UUID du projet"),

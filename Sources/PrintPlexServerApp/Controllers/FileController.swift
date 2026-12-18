@@ -73,6 +73,35 @@ struct FileController: RouteCollection {
         try await Self.fetchStats(on: req.db)
     }
 
+    /// How much of the 3MF library already has slicer predictions —
+    /// "checked" files have been looked at by the scan, "sliced" ones carry
+    /// slice_info values. `list` = "sliced" / "notSliced" / "unchecked"
+    /// adds up to `limit` matching files (id + path).
+    static func fetchSlicingStatus(list: String?, limit: Int, on db: Database) async throws -> SlicingStatus {
+        let files = try await FileModel.query(on: db)
+            .filter(\.$kindRaw == FileKind.threeMF.rawValue)
+            .sort(\.$path)
+            .all()
+        func bucket(_ f: FileModel) -> String {
+            guard let s = f.slicedStats else { return "unchecked" }
+            return s.isEmpty ? "notSliced" : "sliced"
+        }
+        var status = SlicingStatus(total: files.count, sliced: 0, notSliced: 0, unchecked: 0, files: nil)
+        for f in files {
+            switch bucket(f) {
+            case "sliced": status.sliced += 1
+            case "notSliced": status.notSliced += 1
+            default: status.unchecked += 1
+            }
+        }
+        if let list {
+            status.files = files.filter { bucket($0) == list }.prefix(max(1, limit)).map {
+                SlicingStatus.FileRef(id: $0.id ?? UUID(), path: $0.path, slicedStats: $0.slicedStats)
+            }
+        }
+        return status
+    }
+
     /// Counts backing the sidebar badges — kept as a single aggregate query rather than making the client fetch every file just to count them.
     static func fetchStats(on db: Database) async throws -> FileKindCounts {
         async let stl = FileModel.query(on: db).filter(\.$kindRaw == FileKind.stl.rawValue).count()
@@ -215,7 +244,9 @@ struct FileController: RouteCollection {
             parsed: EstimateSupport.parserResult(from: stats),
             printer: printer, material: material,
             settings: settings, manualWork: manual
-        )
+        ).applyingKnownValues(params: file.printParams,
+                              sliced: EstimateSupport.slicedPlate(for: file, plateIndex: query.plateIndex),
+                              material: material)
     }
 
     // MARK: - Helpers
@@ -237,4 +268,17 @@ struct FileController: RouteCollection {
         }
         return id
     }
+}
+
+struct SlicingStatus: Content {
+    struct FileRef: Content {
+        var id: UUID
+        var path: String
+        var slicedStats: [SlicedPlateDTO]?
+    }
+    var total: Int
+    var sliced: Int
+    var notSliced: Int
+    var unchecked: Int
+    var files: [FileRef]?
 }
